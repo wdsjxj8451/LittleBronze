@@ -10,7 +10,7 @@ mode=${1:---install}
 
 case "$mode" in
     --check) base=/tmp ;;
-    --install|--update)
+    --install|--update|--sync-env)
         if [[ $EUID != 0 || ! -d /run/systemd/system ]]; then
             echo '请在使用 systemd 的 Debian 上以 root 权限运行。' >&2
             exit 1
@@ -19,6 +19,11 @@ case "$mode" in
         mkdir -p "$base"
         exec 9>/run/lock/littlebronze-install.lock
         flock -n 9 || { echo '另一个安装进程正在运行。' >&2; exit 1; }
+        if [[ $mode == --sync-env ]]; then
+            "$app/node" deploy/sync-env.js "$config"
+            echo "请在 $config 核对 API 地址和模型，保存后执行 systemctl restart littlebronze"
+            exit 0
+        fi
         if [[ $mode == --install && ( -e $app || -e $unit ) ]]; then
             echo '检测到已有安装。升级请使用 --update。' >&2
             exit 1
@@ -30,7 +35,7 @@ case "$mode" in
             fi
         fi
         ;;
-    *) echo '用法 bash deploy/install.sh [--check|--install|--update]' >&2; exit 2 ;;
+    *) echo '用法 bash deploy/install.sh [--check|--install|--update|--sync-env]' >&2; exit 2 ;;
 esac
 
 case "$(uname -m)" in
@@ -74,6 +79,12 @@ if [[ $mode == --check ]]; then
     exit 0
 fi
 
+if [[ -f $config ]]; then
+    "$stage/app/node" deploy/sync-env.js "$config"
+else
+    install -m 600 .env.example "$config"
+fi
+
 if [[ $mode == --update ]]; then
     backup="$app.backup-$(date -u +%Y%m%d%H%M%S)"
     [[ ! -e $backup ]] || exit 1
@@ -89,12 +100,10 @@ if [[ $mode == --update ]]; then
     fi
     echo "旧版备份在 $backup"
     systemctl start littlebronze
+    echo "自建 API 请核对 $config 中的 DEEPSEEK_BASE_URL、OPENAI_BASE_URL 和模型名称。"
     exit 0
 fi
 
-if [[ ! -e $config ]]; then
-    install -m 600 .env.example "$config"
-fi
 install -m 644 deploy/littlebronze.service "$unit"
 if ! mv -T "$stage/app" "$app"; then
     rm -f -- "$unit"

@@ -21,6 +21,8 @@ npm test
 2. 填入 QQ 凭据。只验证基础命令时可留空两个模型密钥。使用自建服务时按[模型配置示例](deploy/README.md#models)填写地址、密钥和模型 ID。
 3. 运行 `npm start`。看到 `LittleBronze 已连接 QQ` 后，在私聊发送 `/ping`，或在测试群用 QQ 的 @ 功能选中机器人再发 `/ping`。按 Ctrl+C 停止。
 
+本地已有 `.env` 时，可在项目根目录执行 `node deploy/sync-env.js` 补齐缺失字段，再编辑新增的地址和模型。VPS 的 systemd 部署使用 `/etc/littlebronze.env`，详见[配置同步](deploy/README.md#models)。
+
 `npm start` 会连接真实 QQ。配置模型密钥后，使用模型命令可能计费。应用仅从环境变量读取凭据，Node 会把根目录的 `.env` 加载到环境中，已有进程变量优先。`.env` 已被 Git 忽略，示例文件中的密钥栏应保持空白。
 
 ## 命令

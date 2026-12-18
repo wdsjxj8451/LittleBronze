@@ -90,7 +90,18 @@ journalctl -u littlebronze -n 30 --no-pager
 <a id="models"></a>
 ## 4. 按需配置模型
 
-在 VPS 上执行 `nano /etc/littlebronze.env`。已有安装升级后请手动补充两个 `BASE_URL` 字段，并核对旧的模型 ID。下面以同一台 VPS 上监听 3000 端口的自建服务为例，两个地址可分别修改。填入服务签发的密钥，服务共用密钥时两处都填。模型 ID 按服务实际提供的名称填写。
+**systemd 读取 `/etc/littlebronze.env`**。执行 `nano /etc/littlebronze.env` 编辑。若之前已升级到支持自建地址的版本，但配置文件还缺少两个地址，可单独同步字段。
+
+```bash
+cd /root/LittleBronze-src
+git pull --ff-only
+bash deploy/install.sh --sync-env
+nano /etc/littlebronze.env
+```
+
+同步只在文件末尾补充模板中缺少的字段。原有密钥、地址、空值和模型名称都会保留。请将新增的官方地址改成自己的服务地址，核对旧的 `OPENAI_IMAGE_MODEL`，然后重启。若运行的程序尚未支持自建地址，请先按[更新步骤](#update)更新程序。
+
+下面以同一台 VPS 上监听 3000 端口的自建服务为例，两个地址可分别修改。填入服务签发的密钥，服务共用密钥时两处都填。模型 ID 按服务实际提供的名称填写。
 
 ```dotenv
 DEEPSEEK_BASE_URL=http://127.0.0.1:3000/v1
@@ -171,7 +182,7 @@ systemctl status littlebronze --no-pager
 journalctl -u littlebronze -n 30 --no-pager
 ```
 
-更新脚本先准备依赖并完成测试，再停止服务、备份旧目录、换入新版并启动。保留 `/etc/littlebronze.env`。若服务文件内容有差异，先比较 `diff -u /etc/systemd/system/littlebronze.service deploy/littlebronze.service`，核对配置后手动合并并执行 `systemctl daemon-reload`。每次更新会在 `/opt` 留下一份旧版，请按磁盘余量管理备份。
+更新脚本先准备依赖并完成测试，自动向 `/etc/littlebronze.env` 补齐缺失字段，再停止服务、备份旧目录、换入新版并启动。若服务文件内容有差异，先比较 `diff -u /etc/systemd/system/littlebronze.service deploy/littlebronze.service`，核对配置后手动合并并执行 `systemctl daemon-reload`。每次更新会在 `/opt` 留下一份旧版，请按磁盘余量管理备份。
 
 若新版本无法连接，先检查日志。需要回滚时，用更新脚本实际输出的备份路径替换下面的示例。确认目录存在且包含 `node` 和 `src/index.js` 后再切换。
 
