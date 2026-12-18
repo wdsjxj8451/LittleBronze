@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
+import { unzipSync } from 'fflate';
+import sharp from 'sharp';
+import { describeCredential } from '../src/provenance.js';
+import { mirror } from '../src/mirror.js';
 import { dispatchEvent } from '@tencent-connect/qqbot-nodejs/protocol';
 import { createQQ, install } from '../src/bot.js';
 import { loadConfig } from '../src/config.js';
@@ -45,6 +49,9 @@ function setup(t, settings = {}) {
       if (pathname.endsWith('/files')) return Response.json({ file_info: 'uploaded', ttl: 0 });
       return mock.qq(body);
     }
+    if (['api.tavily.com', 'vision.googleapis.com', 'api.telegram.org'].includes(hostname)) {
+      return mock.external(new URL(url), init);
+    }
     if (init.method === 'POST') {
       const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
       const key = pathname.endsWith('/chat/completions') ? config.deepseekKey : config.openaiKey;
@@ -73,7 +80,7 @@ function setup(t, settings = {}) {
   return { calls, send, mock, config, dispose, ready: () => bot.emit('ready', {}) };
 }
 
-test('首次连接同步群聊和私聊七条指令，重连跳过，发送单独的斜杠显示帮助', async t => {
+test('首次连接同步群聊和私聊十六条指令，重连跳过，发送单独的斜杠显示帮助', async t => {
   const { ready, calls, mock, send } = setup(t);
   mock.panel = call => call.method === 'GET'
     ? Response.json({ records: [], is_end: true })
@@ -87,7 +94,8 @@ test('首次连接同步群聊和私聊七条指令，重连跳过，发送单�
   for (const { body } of calls.panels.filter(c => c.method === 'POST')) {
     assert.equal(body.target_type, 'all');
     assert.deepEqual(body.panel.items.map(item => item.name),
-      ['/ping', '/help', '/openid', '/deepseek', '/gptimage', '/tasks', '/cancel']);
+      ['/ping', '/help', '/openid', '/deepseek', '/gptimage', '/img2img', '/xdjx', '/true',
+        '/search', '/synth', '/mirror', '/sticker', '/write', '/export', '/tasks', '/cancel']);
     for (const item of body.panel.items) {
       assert.ok(help.includes(item.name));
       assert.equal(item.type, 'command');
@@ -114,7 +122,7 @@ test('仅更新本程序的旧面板，保留其他面板和用户范围', async
   assert.deepEqual(calls.panels.map(c => c.method), ['GET', 'PUT', 'GET']);
   assert.equal(calls.panels[1].pathname, '/v2/panels/previous');
   assert.equal(calls.panels[1].body.panel.version, 3);
-  assert.equal(calls.panels[1].body.panel.items.length, 7);
+  assert.equal(calls.panels[1].body.panel.items.length, 16);
 });
 
 test('面板注册失败仍可手动发指令，日志仅包含错误码', async t => {
@@ -207,6 +215,167 @@ test('自建服务允许共用地址，失败后只请求配置的服务', async
     base + '/chat/completions', base + '/images/generations',
   ]);
   assert.equal(calls.models[1].body.model, 'image-alias');
+});
+
+test('图生图强制附图，按顺序提交多图，合计超限时跳过上游', async t => {
+  const { calls, send, mock, config } = setup(t);
+  const attachments = [picture, { ...picture, url: 'https://gchat.qpic.cn/b' }];
+  assert.match(await send('/img2img 合成'), /附参考图/);
+  assert.match(await send('/img2img 合成', { attachments: [...attachments, ...attachments] }), /最多/);
+  const second = Buffer.concat([png, Buffer.from([0])]);
+  mock.download = () => new Response(calls.downloads.length === 1 ? png : second);
+  assert.match(await send('/img2img 合成', { attachments }), /2 张参考图/);
+  assert.equal(calls.models.length, 1);
+  const [{ url, body }] = calls.models;
+  assert.match(url, /images\/edits$/);
+  const images = body.getAll('image[]');
+  assert.equal(images.length, 2);
+  assert.deepEqual(Buffer.from(await images[0].arrayBuffer()), png);
+  assert.deepEqual(Buffer.from(await images[1].arrayBuffer()), second);
+  config.imageBytes = png.length + 4;
+  await send('/gptimage 合成', { attachments });
+  assert.match(calls.qq.at(-1).body.content, /过大/);
+  assert.equal(calls.models.length, 1);
+});
+
+test('QQ 下载端点需要授权时只向该端点发令牌，其他图源失败时不重试', async t => {
+  const { send, mock, calls } = setup(t);
+  mock.download = () => calls.downloads.at(-1).init.headers?.Authorization
+    ? new Response(png) : new Response(null, { status: 403 });
+  await send('/img2img 换色', { attachments: [picture] });
+  assert.equal(calls.downloads.length, 2);
+  assert.ok(calls.downloads[1].init.headers.Authorization.startsWith('QQBot '));
+  assert.equal(calls.downloads[1].init.redirect, 'error');
+  await send('/img2img 换色', { attachments: [{ ...picture, url: 'https://gchat.qpic.cn/a' }] });
+  assert.equal(calls.downloads.length, 3);
+  assert.equal(calls.downloads[2].init.headers, undefined);
+  assert.equal(calls.models.length, 1);
+});
+
+test('图片、引用文本均可以解释笑点，独立于普通聊天', async t => {
+  const { send, calls } = setup(t);
+  await send('/xdjx', { message_type: 103, msg_elements: [{ msg_idx: '12', content: '双关梗' }] });
+  assert.equal(calls.models[0].body.messages[1].content, '双关梗');
+  await send('/xdjx', { attachments: [picture] });
+  assert.equal(calls.models[1].body.messages[1].content[1].type, 'image_url');
+  await send('/deepseek 你好');
+  assert.equal(calls.models.at(-1).body.messages.length, 1);
+});
+
+test('核查附搜索来源，空结果回无法判断，搜图优先返回网页', async t => {
+  const { send, mock, calls } = setup(t, { TAVILY_API_KEY: randomUUID(), GOOGLE_VISION_API_KEY: randomUUID() });
+  const source = 'https://news.example.org/article';
+  let query;
+  let visionRequest;
+  mock.external = (url, init) => {
+    if (url.hostname === 'api.tavily.com') {
+      query = JSON.parse(init.body).query;
+      return Response.json({ results: [{ url: source, content: '搜索摘要' }, { url: 'file:///tmp', content: '无效' }] });
+    }
+    visionRequest = JSON.parse(init.body).requests[0];
+    return Response.json({ responses: [{ webDetection: { pagesWithMatchingImages: [{ url: source }] } }] });
+  };
+  mock.model = () => chatResponse('核查结果 [1] https://fake.example');
+  const reply = await send('/true 待核查的说法');
+  assert.equal(query, '待核查的说法');
+  assert.ok(reply.includes(source) && !reply.includes('fake') && !reply.includes('file:'));
+  assert.match(calls.models[0].body.messages[1].content, /搜索摘要/);
+  assert.ok((await send('/search', { attachments: [picture] })).includes(source));
+  assert.equal(visionRequest.image.content, png.toString('base64'));
+  assert.equal(visionRequest.features[0].type, 'WEB_DETECTION');
+  mock.external = () => Response.json({ results: [] });
+  assert.match(await send('/true 空查询'), /无法判断/);
+  assert.equal(calls.models.length, 1);
+});
+
+test('来源验证处理真实无凭证图片，只有可信的 AI 操作声明才能给出肯定结果', async t => {
+  const { send } = setup(t);
+  assert.match(await send('/synth', { attachments: [picture] }), /缺少有效/);
+  const actions = [{ digitalSourceType: 'http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia' }];
+  const store = { active_manifest: 'a', validation_state: 'Valid',
+    manifests: { a: { assertions: [{ label: 'c2pa.actions.v2', data: { actions } }] } } };
+  assert.match(describeCredential(store), /无法判断/);
+  store.validation_state = 'Trusted';
+  assert.match(describeCredential(store), /^可信 C2PA/);
+  actions.length = 0;
+  assert.match(describeCredential(store), /无法判断/);
+});
+
+test('上下左右镜像保留中间像素，GIF 各帧独立且保持时长', async t => {
+  const original = Buffer.from([10, 20, 30, 40, 50, 60, 70, 80, 90]);
+  const bytes = await sharp(original, { raw: { width: 3, height: 3, channels: 1 } }).png().toBuffer();
+  const { send, mock, calls } = setup(t);
+  mock.download = () => new Response(bytes);
+  await send('/mirror 左', { attachments: [picture] });
+  const upload = calls.qq.find(c => c.body.file_type === 1);
+  const pixels = image => sharp(image, { animated: true }).extractChannel(0).raw().toBuffer();
+  const left = await pixels(Buffer.from(upload.body.file_data, 'base64'));
+  assert.deepEqual([...left], [10, 20, 10, 40, 50, 40, 70, 80, 70]);
+  assert.deepEqual([...await pixels(await mirror({ bytes }, 'right', 4096))], [30, 20, 30, 60, 50, 60, 90, 80, 90]);
+  assert.deepEqual([...await pixels(await mirror({ bytes }, 'bottom', 4096))], [70, 80, 90, 40, 50, 60, 70, 80, 90]);
+  const frames = Buffer.from([0, 255, 255, 0, 255, 0, 0, 255]);
+  const gif = await sharp(frames, { raw: { width: 2, height: 4, pageHeight: 2, channels: 1 } })
+    .gif({ delay: [80, 160], loop: 2 }).toBuffer();
+  mock.download = () => new Response(gif);
+  await send('/mirror top', { attachments: [{ ...picture, content_type: 'image/gif' }] });
+  const animated = Buffer.from(calls.qq.filter(c => c.body.file_type === 1).at(-1).body.file_data, 'base64');
+  const info = await sharp(animated, { animated: true }).metadata();
+  assert.equal(info.pages, 2);
+  assert.deepEqual(info.delay, [80, 160]);
+  assert.equal(info.loop, 2);
+  assert.deepEqual([...await pixels(animated)], [0, 255, 0, 255, 255, 0, 255, 0]);
+});
+
+test('小说续写和导出按群及用户隔离，导出包含完整正文', async t => {
+  const { send, mock, calls } = setup(t);
+  const room = { group: 'room' };
+  mock.model = () => chatResponse('第' + calls.models.length + '段');
+  mock.qq = () => Response.json({ id: randomUUID(), ext_info: { ref_idx: 'own' } });
+  await send('/write 奇幻', room);
+  assert.match(await send('/export', { ...room, user: 'bob' }), /没有/);
+  assert.match(await send('/write 续写'), /先用/);
+  await send('/write 续写', room);
+  assert.equal(calls.models[1].body.messages[2].content, '第1段');
+  await send('/write 加入一只猫', { ...room, message_type: 103, msg_elements: [{ msg_idx: 'own' }] });
+  assert.match(await send('/write 续写', { ...room, message_type: 103, msg_elements: [{ msg_idx: 'other' }] }), /自己的|自己最新/);
+  await send('/export', room);
+  const file = calls.qq.find(c => c.body.file_type === 4);
+  assert.equal(file.pathname, '/v2/groups/room/files');
+  assert.equal(file.body.file_name, 'LittleBronze.txt');
+  assert.equal(Buffer.from(file.body.file_data, 'base64').toString(), '第1段\n\n第2段\n\n第3段');
+});
+
+test('贴纸包使用 Telegram API 顺序下载、生成可解压的 ZIP 文件，失败时不发送残包', async t => {
+  const { send, mock, calls } = setup(t, { TELEGRAM_BOT_TOKEN: randomUUID() });
+  assert.match(await send('/sticker https://other.example/addstickers/test'), /用法/);
+  mock.external = url => {
+    if (url.pathname.endsWith('/getStickerSet')) {
+      return Response.json({ ok: true, result: { stickers: [{ file_id: 'a' }, { file_id: 'b' }] } });
+    }
+    if (url.pathname.endsWith('/getFile')) {
+      const ext = url.searchParams.get('file_id') === 'a' ? 'webp' : 'tgs';
+      return Response.json({ ok: true, result: { file_path: 'stickers/image.' + ext } });
+    }
+    return new Response('sticker');
+  };
+  await send('/sticker https://t.me/addstickers/test');
+  const upload = calls.qq.find(c => c.body.file_type === 4);
+  assert.equal(upload.body.file_name, 'test.zip');
+  const zip = unzipSync(Buffer.from(upload.body.file_data, 'base64'));
+  assert.deepEqual(Object.keys(zip), ['001.webp', '002.tgs']);
+  assert.equal(Buffer.from(zip['002.tgs']).toString(), 'sticker');
+  mock.external = () => Response.json({ ok: true, result: { stickers: [{ file_size: 10000000 }] } });
+  assert.match(await send('/sticker test'), /超过/);
+  assert.equal(calls.qq.filter(c => c.body.file_type === 4).length, 1);
+});
+
+test('缺少外部服务密钥时给出配置提示，避免上传附件', async t => {
+  const { send, calls } = setup(t);
+  assert.match(await send('/sticker test'), /TELEGRAM_BOT_TOKEN/);
+  assert.match(await send('/true test'), /TAVILY_API_KEY/);
+  assert.match(await send('/search', { attachments: [picture] }), /GOOGLE_VISION_API_KEY/);
+  assert.equal(calls.downloads.length, 0);
+  assert.equal(calls.models.length, 0);
 });
 
 test('基础地址校验报错只提示字段名，空值使用默认地址', () => {

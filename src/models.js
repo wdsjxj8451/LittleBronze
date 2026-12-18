@@ -30,16 +30,19 @@ export async function chat(config, fetch, history, prompt, image) {
   return characters.length > 1800 ? characters.slice(0, 1799).join('') + '…' : answer.trim();
 }
 
-export async function generateImage(config, fetch, prompt, image) {
+export async function generateImage(config, fetch, prompt, images = []) {
   let body = { model: config.imageModel, prompt, n: 1, output_format: 'jpeg' };
-  if (image) {
+  if (images.length) {
     const form = new FormData();
     for (const [name, value] of Object.entries(body)) form.set(name, String(value));
-    const file = new Blob([image.bytes], { type: image.type });
-    form.set('image', file, 'reference.' + image.type.split('/')[1]);
+    const field = images.length === 1 ? 'image' : 'image[]';
+    for (const [index, image] of images.entries()) {
+      const file = new Blob([image.bytes], { type: image.type });
+      form.append(field, file, 'reference-' + index + '.' + image.type.split('/')[1]);
+    }
     body = form;
   }
-  const endpoint = image ? 'edits' : 'generations';
+  const endpoint = images.length ? 'edits' : 'generations';
   const base64Limit = 4 * Math.ceil(config.imageBytes / 3);
   const result = await postModel(fetch, config.openaiBaseUrl + '/images/' + endpoint,
     config.openaiKey, body, config.imageMs, base64Limit + 64 * 1024);

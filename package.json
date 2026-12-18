@@ -11,6 +11,9 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@tencent-connect/qqbot-nodejs": "1.1.0"
+    "@contentauth/c2pa-wasm": "0.15.4",
+    "@tencent-connect/qqbot-nodejs": "1.1.0",
+    "fflate": "0.8.4",
+    "sharp": "0.35.6"
   }
 }

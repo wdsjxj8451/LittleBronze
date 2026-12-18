@@ -38,6 +38,15 @@ npm test
 | `/openid` | 显示你在当前场景中的 OpenID。群里发送时全群可见 |
 | `/deepseek <内容>` | 向 DeepSeek 提问。可附一张图片，只有图时默认请模型描述 |
 | `/gptimage <提示词>` | 生成一张图。附图时按提示词编辑 |
+| `/img2img <提示词>` | 必须附图或引用可读取的原图，可同时用 1–3 张参考图 |
+| `/xdjx [文字]` | 用 DeepSeek 解释文字、图片或引用内容的笑点 |
+| `/true [说法]` | 用 Tavily 联网搜索，再由 DeepSeek 根据摘要核查，附上检索来源 |
+| `/search` | 附图或引用原图，查找匹配网页和相关图片 |
+| `/synth` | 离线验证图片内嵌的 C2PA 来源凭证。证据不足时回复“无法判断” |
+| `/mirror 左` | 把指定半边镜像到另一半，支持左右上下及 left、right、top、bottom |
+| `/sticker <包名或链接>` | 下载 Telegram 贴纸包并发送 ZIP，保留 WebP、TGS、WebM 原格式 |
+| `/write <题材>` | 写一篇新小说。发送 `/write 续写` 或引用最新一段并发 `/write <要求>` 继续 |
+| `/export` | 导出自己在当前会话中最近一篇小说的 UTF-8 TXT 文件 |
 | `/tasks` | 列出自己在当前会话中的排队和执行中任务 |
 | `/cancel <ID>` | 使用回执或任务列表中的 ID 取消自己的任务 |
 
@@ -45,7 +54,7 @@ npm test
 
 **聊天上下文**按群 OpenID 和成员 OpenID 组合隔离，私聊使用独立的用户 OpenID。只保留成功回复的最近几轮文字，图片在历史中只留下已附图标记。追问需要看原图时请重新附图。聊天通过兼容 Chat Completions 的接口发送请求，图片通过 `image_url` 数据 URL 传入。
 
-**图片来源**优先使用本条消息的附件。只有 QQ 在本次事件中提供带匹配索引的引用原图时，才会使用 `msg_elements[0].attachments`。只有引用 ID、索引冲突、地址过期或下载失败时会提示重新附图。无需抓取历史消息。仅下载 [允许的 QQ 媒体域名](src/images.js) 上的 HTTPS 附件，拒绝重定向和任意文本链接。每次一张，支持 JPEG、PNG 和 WebP，按字节头识别格式。
+**图生图**可以随两张图发送 `/img2img 保留第一张的构图，使用第二张的配色`。也可引用一张图发送 `/img2img 把天空改成晚霞`。群里先 @ 机器人。当前消息的附件优先，引用只使用 QQ 随事件提供且索引匹配的原图。任一参考图无法读取时停止任务并提示重新附图。仅下载 [允许的 QQ 媒体域名](src/images.js) 上的 HTTPS 附件，拒绝重定向和任意文本链接。支持 JPEG、PNG、WebP，镜像另支持 GIF。除图生图外，一次处理一张。
 
 **图片生成**使用兼容 OpenAI Images API 的接口。在图片基础地址后追加 `/images/generations`，有图时改用 `/images/edits`，以 multipart 上传原图。请求一张 JPEG，解码 `b64_json` 后直接通过 SDK 的 `sendImage` 上传并回复原消息。下载和回图全程使用内存，完成后释放引用，无临时图片文件或图床。
 
@@ -62,14 +71,20 @@ npm test
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 生图和编辑基础地址，包含服务所需的版本前缀 |
 | `OPENAI_API_KEY` | 空 | 启用生图和编辑 |
 | `OPENAI_IMAGE_MODEL` | `gpt-image-2.6-flare` | 填写图片服务提供的模型 ID 或别名 |
+| `TAVILY_API_KEY` | 空 | `/true` 使用的检索服务，另需配置 DeepSeek |
+| `GOOGLE_VISION_API_KEY` | 空 | `/search` 使用的 Cloud Vision Web Detection |
+| `TELEGRAM_BOT_TOKEN` | 空 | `/sticker` 使用的 Telegram Bot API 凭据 |
 | `IMAGE_QUEUE_LIMIT` | 4 | 0–20 个等待席位，另有 1 个执行席位 |
 | `CONTEXT_ROUNDS` | 4 | 1–10 轮，每轮一问一答 |
-| `MAX_IMAGE_MB` | 4 | 单张输入和输出上限，1–8 MiB |
+| `MAX_IMAGE_MB` | 4 | 每次请求的参考图合计上限和单张输出上限，1–8 MiB |
 | `DOWNLOAD_TIMEOUT_MS` | 15000 | 附件下载，1000–60000 毫秒 |
 | `CHAT_TIMEOUT_MS` | 45000 | DeepSeek 请求，1000–120000 毫秒 |
 | `IMAGE_TIMEOUT_MS` | 150000 | OpenAI 请求，1000–300000 毫秒 |
 
 - 最多保留 128 份会话历史，按最近更新淘汰。聊天全局并发 2，同一会话同一用户同时只能问一次。参数最多 3000 个 UTF-16 代码单元，回复最多 1800 个 Unicode 码点。
+- 小说按会话和用户保存，最多 32 份。续写使用题材和最近 6000 个 UTF-16 代码单元，正文达到 30000 后停止续写。新题材会替换旧稿，重启会清空草稿，请提前导出。群内导出的文件对群成员可见。
+- 镜像、凭证检查、搜图和贴纸共用一个处理席位。镜像最多 120 帧、总计 800 万像素。贴纸包最多 120 张、ZIP 上限 8 MiB，下载时限 90 秒。
+- `/synth` 通过 WebAssembly 在进程内验证嵌入式 C2PA 清单，采用[官方信任列表](https://github.com/c2pa-org/conformance-public/blob/main/trust-list/C2PA-TRUST-LIST.pem)的 2026-12-18 快照。只有签名受信且记录了生成式 AI 操作时才给出肯定结果。压缩、截图、转发可能导致原始凭证丢失。
 - 最近 2048 条命令按消息 ID 和会话去重，重启后去重记录失效。模型请求失败后由用户决定是否重试。
 - 附件和模型响应都校验声明长度并按流限制实际字节数。聊天响应上限 256 KiB，图片响应上限为图片的 Base64 长度加 64 KiB。
 - QQ 文字、图片分别最多等待 30 秒、120 秒。SDK 的底层网络请求可能在等待结束后完成。
@@ -86,15 +101,4 @@ npm test
 - 实测群里先收到任务回执再收到原消息的图片回复，核对媒体权限、大小限制、审核、回复有效期和长队列场景。私聊也要单独确认。
 - 由两名测试成员交叉查看和取消任务，确认只有任务所有者能操作。另需通过真实模型服务验证账号权限、模型可用性、读图与编辑质量。上述在线项目及 VPS 资源占用尚待实测。
 
-## 后续计划（仅规划）
-
-| 命令 | 计划 |
-| --- | --- |
-| `/xdjx` | 使用 DeepSeek 解释图片或文字的笑点 |
-| `/true` | 使用 DeepSeek 联网核查，附上来源 |
-| `/search` | 以图搜图 |
-| `/synth` | 检查可验证的来源凭证，缺少证据时回复“无法判断” |
-| `/mirror` | 将选中的半边镜像到另一半，先支持静态图，再支持 GIF |
-| `/sticker` | 将 Telegram 贴纸包转换为 ZIP |
-| `/write` | 生成和续写小说 |
-| `/export` | 导出 TXT |
+- 检查 QQ 实际投递的多图顺序、GIF 动画播放、来源链接展示及 TXT、ZIP 文件发送权限。

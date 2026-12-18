@@ -6,11 +6,13 @@ const mediaHosts = new Set([
   'multimedia.nt.qq.com',
   'gchat.qpic.cn',
   'c2cpicdw.qpic.cn',
+  'qqbot.ugcimg.cn',
+  'gchatpicpic.qpic.cn',
 ]);
 
 const reattach = '无法安全读取原图，请在当前消息中重新附图。';
 
-function quotedAttachments(msg) {
+function quotedElement(msg) {
   const element = msg.msgElements?.[0];
   const isReply = msg.msgType === 103 || msg.refMsgIdx || msg.raw?.message_reference ||
     msg.raw?.referenced_message || element?.attachments?.length;
@@ -21,21 +23,47 @@ function quotedAttachments(msg) {
   const conflict = ext.some(entry => typeof entry === 'string' &&
     entry.startsWith('ref_msg_idx=') && entry.slice('ref_msg_idx='.length) !== msg.refMsgIdx);
   if (typeof msg.refMsgIdx !== 'string' || !msg.refMsgIdx || conflict ||
-      element?.msg_idx !== msg.refMsgIdx || !element.attachments?.length) {
+      element?.msg_idx !== msg.refMsgIdx) {
     throw new UserError(reattach);
   }
-  return element.attachments;
+  return element;
 }
 
-export function imageUrl(msg, limit) {
-  const attachments = msg.attachments?.length ? msg.attachments : quotedAttachments(msg);
-  if (!attachments) return null;
-  if (attachments.length !== 1) throw new UserError('请一次只附一张图片。');
-  const file = attachments[0];
-  if (!/^image(?:\/(?:png|jpe?g|webp))?$/i.test(file?.content_type)) {
-    throw new UserError('请重新附图，支持 PNG、JPEG 和 WebP。');
+export function textOrImage(msg, input, limit) {
+  if (!msg.attachments?.length) {
+    const quoted = quotedElement(msg);
+    if (quoted && !quoted.attachments?.length && typeof quoted.content === 'string' && quoted.content.trim()) {
+      return { text: [input, quoted.content.trim()].filter(Boolean).join('\n').slice(0, 3000) };
+    }
   }
-  if (file.size > limit) throw new UserError('图片过大，请压缩后重新附图。');
+  return { text: input, url: imageUrl(msg, limit) };
+}
+
+export function imageUrls(msg, limit, maximum = 1, allowGif = false) {
+  let files = msg.attachments;
+  if (!files?.length) {
+    const quoted = quotedElement(msg);
+    if (!quoted) return [];
+    files = quoted.attachments;
+    if (!files?.length) throw new UserError(reattach);
+  }
+  if (files.length > maximum) throw new UserError('请一次最多附 ' + maximum + ' 张图片。');
+  const total = files.reduce((sum, file) => sum + Number(file?.size || 0), 0);
+  if (total > limit) {
+    throw new UserError('图片过大，请压缩后重新附图。');
+  }
+  return files.map(file => attachmentUrl(file, allowGif));
+}
+
+export function imageUrl(msg, limit, allowGif = false) {
+  return imageUrls(msg, limit, 1, allowGif)[0];
+}
+
+function attachmentUrl(file, allowGif) {
+  if (!/^image(?:\/(?:png|jpe?g|webp))?$/i.test(file?.content_type) &&
+      !(allowGif && file?.content_type === 'image/gif')) {
+    throw new UserError(allowGif ? '请重新附图，支持 PNG、JPEG、WebP 和 GIF。' : '请重新附图，支持 PNG、JPEG 和 WebP。');
+  }
   if (typeof file.url !== 'string' || file.url.length > 8192) throw new UserError(reattach);
   const url = URL.parse(file.url.startsWith('//') ? 'https:' + file.url : file.url);
   if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
@@ -54,14 +82,23 @@ export function imageType(bytes) {
   return null;
 }
 
-export async function downloadImage(url, config, fetch, cancelSignal) {
+export async function downloadImage(url, config, fetch, { signal: cancelSignal, allowGif = false, api } = {}) {
   if (!url) return null;
   const timeout = AbortSignal.timeout(config.downloadMs);
   const signal = cancelSignal ? AbortSignal.any([timeout, cancelSignal]) : timeout;
   try {
-    const response = await fetch(url, { signal, redirect: 'error' });
+    let response = await fetch(url, { signal, redirect: 'error' });
+    // 仅对 QQ 媒体下载端点的鉴权失败补发机器人令牌，禁止跨域跳转。
+    const endpoint = new URL(url);
+    if (api && [401, 403].includes(response.status) &&
+        endpoint.origin === 'https://multimedia.nt.qq.com.cn' && endpoint.pathname === '/download') {
+      await response.body?.cancel();
+      const token = await api.getToken();
+      response = await fetch(url, { signal, redirect: 'error', headers: { Authorization: 'QQBot ' + token } });
+    }
     const bytes = await readLimited(response, config.imageBytes, '图片过大，请压缩后重新附图。');
-    const type = imageType(bytes);
+    const gif = allowGif && /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6));
+    const type = gif ? 'image/gif' : imageType(bytes);
     if (!type) throw new UserError('图片格式无效，请重新附图。');
     return { type, bytes };
   } catch (error) {

@@ -41,13 +41,14 @@ export class ImageQueue {
     return '已取消回图。请求已发给上游，取消不保证停止生成或退费。';
   }
 
-  async submit(owner, target, prompt, url) {
+  async submit(owner, target, prompt, urls) {
     if (this.#active && this.#waiting.length >= this.config.queueLimit) {
       throw new UserError('生图队列已满，请稍后再试。');
     }
     const id = randomBytes(6).toString('hex');
-    const job = { owner, target, prompt, url, id, state: '排队中', controller: new AbortController() };
-    const receipt = '生图任务 ' + id + ' 已受理，可用 /cancel ' + id + ' 取消。';
+    const job = { owner, target, prompt, urls, id, state: '排队中', controller: new AbortController() };
+    const mode = urls.length ? '图生图（' + urls.length + ' 张参考图）' : '文生图';
+    const receipt = mode + '任务 ' + id + ' 已受理，可用 /cancel ' + id + ' 取消。';
     // 在异步回执前占位。回执失败时跳过该任务，避免用户不知情时产生费用。
     job.ack = this.qq.text(target, receipt);
     this.#waiting.push(job);
@@ -66,10 +67,17 @@ export class ImageQueue {
       const signal = job.controller.signal;
       try {
         if (!await job.ack || signal.aborted) continue;
-        const reference = await downloadImage(job.url, this.config, this.fetch, signal);
+        const references = [];
+        let remaining = this.config.imageBytes;
+        for (const url of job.urls) {
+          const reference = await downloadImage(url, { ...this.config, imageBytes: remaining },
+            this.fetch, { signal, api: this.qq.api });
+          references.push(reference);
+          remaining -= reference.bytes.length;
+        }
         if (signal.aborted) continue;
         job.state = '生成中';
-        const bytes = await generateImage(this.config, this.fetch, job.prompt, reference);
+        const bytes = await generateImage(this.config, this.fetch, job.prompt, references);
         if (signal.aborted) continue;
         job.state = '回图中';
         await this.qq.image(job.target, bytes);
