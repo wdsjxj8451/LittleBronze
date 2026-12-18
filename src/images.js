@@ -61,7 +61,7 @@ export function imageUrl(msg, limit, allowGif = false) {
 
 function attachmentUrl(file, allowGif) {
   if (!/^image(?:\/(?:png|jpe?g|webp))?$/i.test(file?.content_type) &&
-      !(allowGif && file?.content_type === 'image/gif')) {
+      !(allowGif && /^image\/gif$/i.test(file?.content_type))) {
     throw new UserError(allowGif ? '请重新附图，支持 PNG、JPEG、WebP 和 GIF。' : '请重新附图，支持 PNG、JPEG 和 WebP。');
   }
   if (typeof file.url !== 'string' || file.url.length > 8192) throw new UserError(reattach);
@@ -80,6 +80,17 @@ export function imageType(bytes) {
     return 'image/webp';
   }
   return null;
+}
+
+export async function firstGifFrame(bytes) {
+  const { default: sharp } = await import('sharp');
+  try {
+    const png = await sharp(bytes, { page: 0, pages: 1, limitInputPixels: 8_000_000, failOn: 'error' })
+      .png().timeout({ seconds: 10 }).toBuffer();
+    return { type: 'image/png', bytes: png };
+  } catch {
+    throw new UserError('无法读取 GIF 首帧，请换一张图或发送静态截图。');
+  }
 }
 
 export async function downloadImage(url, config, fetch, { signal: cancelSignal, allowGif = false, api } = {}) {

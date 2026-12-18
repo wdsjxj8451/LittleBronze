@@ -238,7 +238,7 @@ export function install(bot, config, log, fetch = globalThis.fetch) {
         case 'gptimage': {
           if (!input) throw new UserError('用法 /' + command + ' <提示词>，编辑时请附图。');
           if (!config.openaiKey) throw new UserError('尚未配置 OpenAI Images。');
-          const urls = imageUrls(msg, config.imageBytes, 3);
+          const urls = imageUrls(msg, config.imageBytes, 3, true);
           if (command === 'img2img' && !urls.length) throw new UserError('图生图请附参考图或引用原图。');
           await queue.submit(owner, target, input, urls);
           break;

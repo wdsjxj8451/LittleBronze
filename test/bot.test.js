@@ -238,6 +238,57 @@ test('图生图强制附图，按顺序提交多图，合计超限时跳过上�
   assert.equal(calls.models.length, 1);
 });
 
+test('生图使用 GIF 首帧，引用、混合多图和单帧 GIF 均可编辑', { timeout: 5000 }, async t => {
+  const { send, mock, calls } = setup(t);
+  const gif = { ...picture, content_type: 'image/gif' };
+  const animated = await sharp(Buffer.from([0, 255, 255, 0]), {
+    raw: { width: 2, height: 2, pageHeight: 1, channels: 1 },
+  }).gif({ delay: [100, 100] }).toBuffer();
+  const still = await sharp(png).gif().toBuffer();
+  const downloads = [animated, png, still];
+  mock.download = () => new Response(downloads.shift());
+  let sent = Promise.withResolvers();
+  mock.qq = body => {
+    if (body.msg_type === 7) sent.resolve();
+    return Response.json({ id: randomUUID() });
+  };
+  await send('/gptimage 改色', { attachments: [gif] });
+  await sent.promise;
+  const first = calls.models[0].body.get('image');
+  assert.equal(first.type, 'image/png');
+  assert.match(first.name, /\.png$/);
+  const frame = await sharp(Buffer.from(await first.arrayBuffer())).extractChannel(0).raw().toBuffer();
+  assert.deepEqual([...frame], [0, 255]);
+
+  sent = Promise.withResolvers();
+  await send('/img2img 融合', {
+    message_type: 103, msg_elements: [{ msg_idx: 'original', attachments: [picture, gif] }],
+  });
+  await sent.promise;
+  const files = calls.models[1].body.getAll('image[]');
+  assert.equal(files.length, 2);
+  assert.deepEqual(Buffer.from(await files[0].arrayBuffer()), png);
+  assert.equal(files[1].type, 'image/png');
+  assert.ok(calls.models.every(call => call.url.endsWith('/images/edits')));
+});
+
+test('GIF 损坏或转码后超限时终止生成', { timeout: 5000 }, async t => {
+  const { send, mock, calls, config } = setup(t);
+  const gif = await sharp(png).gif().toBuffer();
+  config.imageBytes = gif.length;
+  for (const [bytes, reason] of [[Buffer.from('GIF89a'), /无法读取 GIF/], [gif, /合计过大/]]) {
+    const failed = Promise.withResolvers();
+    mock.download = () => new Response(bytes);
+    mock.qq = body => {
+      if (!body.content?.includes('已受理')) failed.resolve(body.content);
+      return Response.json({ id: randomUUID() });
+    };
+    await send('/gptimage 编辑', { attachments: [{ ...picture, content_type: 'image/gif' }] });
+    assert.match(await failed.promise, reason);
+  }
+  assert.equal(calls.models.length, 0);
+});
+
 test('QQ 下载端点需要授权时只向该端点发令牌，其他图源失败时不重试', async t => {
   const { send, mock, calls } = setup(t);
   mock.download = () => calls.downloads.at(-1).init.headers?.Authorization

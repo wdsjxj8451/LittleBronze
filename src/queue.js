@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { UserError } from './config.js';
-import { downloadImage } from './images.js';
+import { downloadImage, firstGifFrame } from './images.js';
 import { generateImage } from './models.js';
 
 export class ImageQueue {
@@ -68,12 +68,18 @@ export class ImageQueue {
       try {
         if (!await job.ack || signal.aborted) continue;
         const references = [];
-        let remaining = this.config.imageBytes;
+        let downloadBudget = this.config.imageBytes;
+        let uploadBudget = this.config.imageBytes;
         for (const url of job.urls) {
-          const reference = await downloadImage(url, { ...this.config, imageBytes: remaining },
-            this.fetch, { signal, api: this.qq.api });
+          const image = await downloadImage(url, { ...this.config, imageBytes: downloadBudget },
+            this.fetch, { signal, api: this.qq.api, allowGif: true });
+          downloadBudget -= image.bytes.length;
+          if (signal.aborted) break;
+          const reference = image.type === 'image/gif' ? await firstGifFrame(image.bytes) : image;
+          if (signal.aborted) break;
+          uploadBudget -= reference.bytes.length;
+          if (uploadBudget < 0) throw new UserError('GIF 转换后参考图合计过大，请缩小图片后重试。');
           references.push(reference);
-          remaining -= reference.bytes.length;
         }
         if (signal.aborted) continue;
         job.state = '生成中';
