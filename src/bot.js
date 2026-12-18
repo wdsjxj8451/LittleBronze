@@ -3,17 +3,7 @@ import { UserError } from './config.js';
 import { imageUrl, downloadImage } from './images.js';
 import { chat } from './models.js';
 import { ImageQueue } from './queue.js';
-
-const help = [
-  'LittleBronze · 群里请先 @LittleBronze，私聊直接发送',
-  '/ping 检查在线',
-  '/help 查看命令',
-  '/openid 查看你在当前会话的 OpenID',
-  '/deepseek <内容> 聊天或附图提问',
-  '/gptimage <提示词> 生图，附图时编辑',
-  '/tasks 查看你在这里的生图任务',
-  '/cancel <ID> 取消任务，已提交时不保证停止生成或退费',
-].join('\n');
+import { commandNames, help, syncPanels } from './panels.js';
 
 export function createQQ(config) {
   return new QQBot({
@@ -70,10 +60,12 @@ function parseCommand(msg) {
 
   let content = msg.content?.trim() || '';
   if (group) content = content.replace(/^(?:<@!?\d+>|@LittleBronze)\s*/i, '');
-  const match = /^\/(ping|help|openid|deepseek|gptimage|tasks|cancel)(?:\s+([\s\S]*))?$/i.exec(content);
+  const match = /^(\/\S*)(?:\s+([\s\S]*))?$/.exec(content);
   if (!match) return;
+  const name = content === '/' ? '/help' : match[1].toLowerCase();
+  if (!commandNames.has(name)) return;
   const owner = JSON.stringify([msg.kind, peer, sender]);
-  return { command: match[1].toLowerCase(), input: match[2]?.trim() || '', owner, sender, target };
+  return { command: name.slice(1), input: match[2]?.trim() || '', owner, sender, target };
 }
 
 function remember(map, key, value, capacity) {
@@ -152,8 +144,17 @@ export function install(bot, config, log, fetch = globalThis.fetch) {
     }
   }
 
+  const panels = new AbortController();
+  function onReady() {
+    bot.off('ready', onReady);
+    return syncPanels(bot.api, log, panels.signal);
+  }
+
+  bot.on('ready', onReady);
   bot.on('message', onMessage);
   return () => {
+    panels.abort();
+    bot.off('ready', onReady);
     bot.off('message', onMessage);
     queue.stop();
   };

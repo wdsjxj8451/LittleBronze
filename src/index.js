@@ -17,8 +17,8 @@ function log(message) {
 try {
   const config = loadConfig(process.env);
   const bot = createQQ(config);
-  const dispose = install(bot, config, log);
   bot.on('ready', () => log('LittleBronze 已连接 QQ'));
+  const dispose = install(bot, config, log);
   bot.on('resumed', () => log('QQ 连接已恢复'));
   bot.on('error', () => log('QQ SDK 发生错误'));
   bot.on('disconnected', () => log('QQ 连接断开'));

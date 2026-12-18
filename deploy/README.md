@@ -87,6 +87,12 @@ journalctl -u littlebronze -n 30 --no-pager
 
 确认日志出现 `LittleBronze 已连接 QQ`。在 QQ 私聊发送 `/ping`，应收到 `Pong！LittleBronze 在线。`。在测试群用 QQ 的 @ 功能选中机器人，后面输入空格和 `/ping`。再单独发一次普通 `/ping`，此时应保持安静。此后可以关闭 SSH 窗口。
 
+### 检查 QQ 指令面板
+
+启动后会自动向 QQ 同步私聊和群聊的 7 条指令。查看结果可执行 `journalctl -u littlebronze -n 50 --no-pager | grep 指令面板`。两种场景分别显示「已创建」「已更新」或「已就绪」后，在手机 QQ 重新打开会话，私聊输入 `/`，群里先 @ 机器人再输入 `/`。点击指令填入输入框，补充参数后发送。
+
+若日志提示已有其他全局面板，程序会保留该面板。若出现「同步失败」，记录对应场景和数字错误码，参考腾讯的[面板查询](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_panels.get.html)和[面板创建](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_panels.post.html)文档排查。手动发送 `/help` 或 `/` 仍可查看文字指令。
+
 <a id="models"></a>
 ## 4. 按需配置模型
 

@@ -22,7 +22,7 @@ function setup(t, settings = {}) {
     ...settings,
   });
   const bot = createQQ(config);
-  const calls = { qq: [], models: [], downloads: [], logs: [] };
+  const calls = { qq: [], panels: [], models: [], downloads: [], logs: [] };
   const mock = {
     model: url => url.endsWith('/chat/completions') ? chatResponse('回答') : imageResponse(),
     download: () => new Response(png),
@@ -31,9 +31,15 @@ function setup(t, settings = {}) {
 
   // 拦截 SDK 在内的所有 HTTP，走真实的腾讯 SDK 上传、被动回复与事件归一化代码。
   t.mock.method(globalThis, 'fetch', async (url, init) => {
-    const { hostname, pathname } = new URL(url);
+    const { hostname, pathname, searchParams } = new URL(url);
     if (hostname === 'bots.qq.com') return Response.json({ access_token: randomUUID(), expires_in: 7200 });
     if (hostname === 'api.sgroup.qq.com') {
+      if (pathname.startsWith('/v2/panels')) {
+        const call = { pathname, method: init.method, scope: searchParams.get('scope'),
+          body: init.body && JSON.parse(init.body) };
+        calls.panels.push(call);
+        return mock.panel(call);
+      }
       const body = JSON.parse(init.body);
       calls.qq.push({ pathname, body });
       if (pathname.endsWith('/files')) return Response.json({ file_info: 'uploaded', ttl: 0 });
@@ -64,8 +70,60 @@ function setup(t, settings = {}) {
     await setImmediate();
     return calls.qq.slice(before).find(call => call.body.msg_id === payload.id)?.body.content;
   }
-  return { calls, send, mock, config, dispose };
+  return { calls, send, mock, config, dispose, ready: () => bot.emit('ready', {}) };
 }
+
+test('首次连接同步群聊和私聊七条指令，重连跳过，发送单独的斜杠显示帮助', async t => {
+  const { ready, calls, mock, send } = setup(t);
+  mock.panel = call => call.method === 'GET'
+    ? Response.json({ records: [], is_end: true })
+    : Response.json({ panel_id: randomUUID() });
+  await ready();
+  await ready();
+  assert.deepEqual(calls.panels.map(c => [c.method, c.scope || c.body.scope]), [
+    ['GET', 'c2c'], ['POST', 'c2c'], ['GET', 'group'], ['POST', 'group'],
+  ]);
+  const help = await send('/');
+  for (const { body } of calls.panels.filter(c => c.method === 'POST')) {
+    assert.equal(body.target_type, 'all');
+    assert.deepEqual(body.panel.items.map(item => item.name),
+      ['/ping', '/help', '/openid', '/deepseek', '/gptimage', '/tasks', '/cancel']);
+    for (const item of body.panel.items) {
+      assert.ok(help.includes(item.name));
+      assert.equal(item.type, 'command');
+      assert.ok(Buffer.byteLength(item.desc) <= 30);
+    }
+  }
+  assert.equal(await send('<@!123> /', { group: 'room' }), help);
+  assert.equal(await send('/', { group: 'room', type: 'GROUP_MESSAGE_CREATE' }), undefined);
+  assert.equal(calls.models.length, 0);
+});
+
+test('仅更新本程序的旧面板，保留其他面板和用户范围', async t => {
+  const { ready, calls, mock } = setup(t);
+  mock.panel = call => {
+    if (call.method === 'PUT') return Response.json({ version: 4 });
+    const { scope } = call;
+    const panel = { remark: scope === 'c2c' ? 'LittleBronze' : '自定义', items: [] };
+    return Response.json({ records: [
+      { scope, target_type: 'specific', panel_id: 'custom', panel },
+      { scope, target_type: 'all', panel_id: 'previous', panel, version: 3 },
+    ] });
+  };
+  await ready();
+  assert.deepEqual(calls.panels.map(c => c.method), ['GET', 'PUT', 'GET']);
+  assert.equal(calls.panels[1].pathname, '/v2/panels/previous');
+  assert.equal(calls.panels[1].body.panel.version, 3);
+  assert.equal(calls.panels[1].body.panel.items.length, 7);
+});
+
+test('面板注册失败仍可手动发指令，日志仅包含错误码', async t => {
+  const { ready, mock, calls, send, config } = setup(t);
+  mock.panel = () => Response.json({ code: 40030018, message: config.appSecret }, { status: 403 });
+  await ready();
+  assert.deepEqual(calls.logs, ['私聊指令面板同步失败，错误码 40030018', '群聊指令面板同步失败，错误码 40030018']);
+  assert.match(await send('/ping'), /在线/);
+});
 
 test('群 @ 及私聊命令，忽略全群、机器人、非命令和重复投递', async t => {
   const { calls, send } = setup(t);

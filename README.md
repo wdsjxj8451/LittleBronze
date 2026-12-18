@@ -27,6 +27,10 @@ npm test
 
 ## 命令
 
+每次启动首次连接 QQ 后，LittleBronze 通过腾讯 SDK 分别同步私聊和群聊的 [QQ 指令面板](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/menu-panel/)。在私聊输入 `/`，群聊先用 QQ 的 @ 功能选中机器人再输入 `/`。点选指令后，按需补充参数并发送。也可以直接发送 `/` 或 `/help` 获取文字列表。
+
+程序只创建缺少的全局面板，更新备注为 `LittleBronze` 的全局面板。遇到其他全局面板时会跳过并记录日志。已有指定用户或指定群的面板由原配置管理。
+
 | 命令 | 行为 |
 | --- | --- |
 | `/ping` | 回复 `Pong！LittleBronze 在线。` |
