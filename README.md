@@ -18,7 +18,7 @@ npm test
 要接入真实机器人时，在 [QQ 开放平台](https://q.qq.com/) 创建或选择官方机器人，将显示名称设为 **LittleBronze**，配置内部体验号码、服务范围和群 @ 权限。程序只请求 `GROUP_AND_C2C`，只处理 `GROUP_AT_MESSAGE_CREATE` 和 `C2C_MESSAGE_CREATE`。群里的普通消息即使含有命令或手打的机器人名称也会被忽略。
 
 1. 在 Linux 上运行 `cp .env.example .env` 和 `chmod 600 .env`。Windows PowerShell 可运行 `Copy-Item .env.example .env`。也可由进程管理器直接注入环境变量。
-2. 填入 QQ 凭据。只验证基础命令时可留空两个模型密钥。模型密钥从各自的官方服务获取。
+2. 填入 QQ 凭据。只验证基础命令时可留空两个模型密钥。使用自建服务时按[模型配置示例](deploy/README.md#models)填写地址、密钥和模型 ID。
 3. 运行 `npm start`。看到 `LittleBronze 已连接 QQ` 后，在私聊发送 `/ping`，或在测试群用 QQ 的 @ 功能选中机器人再发 `/ping`。按 Ctrl+C 停止。
 
 `npm start` 会连接真实 QQ。配置模型密钥后，使用模型命令可能计费。应用仅从环境变量读取凭据，Node 会把根目录的 `.env` 加载到环境中，已有进程变量优先。`.env` 已被 Git 忽略，示例文件中的密钥栏应保持空白。
@@ -37,11 +37,11 @@ npm test
 
 例如在群里发送 `@LittleBronze /deepseek 这张照片里的植物是什么？` 并附图，或在私聊发送 `/gptimage 雨夜的小巷，暖色灯光，水彩风格`。群聊使用实际的 QQ @ 提及。
 
-**聊天上下文**按群 OpenID 和成员 OpenID 组合隔离，私聊使用独立的用户 OpenID。只保留成功回复的最近几轮文字，图片在历史中只留下已附图标记。追问需要看原图时请重新附图。DeepSeek 使用官方 Chat Completions 接口，通过 `image_url` 数据 URL 传入图片。
+**聊天上下文**按群 OpenID 和成员 OpenID 组合隔离，私聊使用独立的用户 OpenID。只保留成功回复的最近几轮文字，图片在历史中只留下已附图标记。追问需要看原图时请重新附图。聊天通过兼容 Chat Completions 的接口发送请求，图片通过 `image_url` 数据 URL 传入。
 
 **图片来源**优先使用本条消息的附件。只有 QQ 在本次事件中提供带匹配索引的引用原图时，才会使用 `msg_elements[0].attachments`。只有引用 ID、索引冲突、地址过期或下载失败时会提示重新附图。无需抓取历史消息。仅下载 [允许的 QQ 媒体域名](src/images.js) 上的 HTTPS 附件，拒绝重定向和任意文本链接。每次一张，支持 JPEG、PNG 和 WebP，按字节头识别格式。
 
-**图片生成**使用 OpenAI Images API。无图调用 `/v1/images/generations`，有图调用 `/v1/images/edits`，以 multipart 上传原图。请求一张 JPEG，解码 `b64_json` 后直接通过 SDK 的 `sendImage` 上传并回复原消息。下载和回图全程使用内存，完成后释放引用，无临时图片文件或图床。
+**图片生成**使用兼容 OpenAI Images API 的接口。在图片基础地址后追加 `/images/generations`，有图时改用 `/images/edits`，以 multipart 上传原图。请求一张 JPEG，解码 `b64_json` 后直接通过 SDK 的 `sendImage` 上传并回复原消息。下载和回图全程使用内存，完成后释放引用，无临时图片文件或图床。
 
 **取消和排队**采用全局先进先出队列，同一时间只执行一个生图任务。回执发送失败会跳过该任务。排队中的任务可直接移除，准备阶段可中止图片下载。请求发给上游后，取消会丢弃返回的图片，执行席位保留到请求结束或超时。**取消不保证停止生成或退费。** 已交给 QQ 发送的图片无法通过本命令撤回。超时后上游也可能继续处理。长时间排队可能遇到附件地址或 QQ 被动回复窗口过期。
 
@@ -50,10 +50,12 @@ npm test
 | 变量 | 默认值 | 用途或范围 |
 | --- | --- | --- |
 | `QQBOT_APP_ID`、`QQBOT_APP_SECRET` | 必填 | QQ 官方机器人 AppID 和 AppSecret |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | 聊天和读图基础地址，可带 `/v1` 或其他路径前缀 |
 | `DEEPSEEK_API_KEY` | 空 | 启用聊天和读图 |
 | `DEEPSEEK_MODEL` | `deepseek-flash` | 读图需要模型支持图片输入 |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 生图和编辑基础地址，包含服务所需的版本前缀 |
 | `OPENAI_API_KEY` | 空 | 启用生图和编辑 |
-| `OPENAI_IMAGE_MODEL` | `gpt-image-2` | 此默认模型计划于 2027 年 2 月 10 日停用。新部署请按[部署指南](deploy/README.md#models)选择账号可用的模型 |
+| `OPENAI_IMAGE_MODEL` | `gpt-image-2.6-flare` | 填写图片服务提供的模型 ID 或别名 |
 | `IMAGE_QUEUE_LIMIT` | 4 | 0–20 个等待席位，另有 1 个执行席位 |
 | `CONTEXT_ROUNDS` | 4 | 1–10 轮，每轮一问一答 |
 | `MAX_IMAGE_MB` | 4 | 单张输入和输出上限，1–8 MiB |

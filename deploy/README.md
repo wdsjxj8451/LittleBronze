@@ -20,7 +20,7 @@
 2. 在 **服务范围管理** 按页面提示填写隐私协议和联系邮箱，先将使用范围限制到自己和测试群。只给可信成员开通测试。所有能发命令的用户都可以消耗已启用的模型额度，任务隔离只限制查看和取消。
 3. 在手机 QQ 打开机器人资料卡，使用添加到群聊的入口，选中测试群并确认。也可由群主在群聊的机器人管理入口添加。若找不到群，先确认创建者的群身份和该机器人的服务范围。
 4. 请群主在手机 QQ 的 **群成员列表 → LittleBronze → 可获取群聊消息范围** 选择 **仅获取 @ 机器人消息**。保持群主动消息关闭即可。群管理权限和全部消息权限均可省略。
-5. 需要向更多人开放时，在管理端按主体权限扩大服务范围，并向用户说明数据用途。聊天会向 DeepSeek 提交问题、最近几轮文字和本次图片，生图或编辑会向 OpenAI 提交提示词及参考图。模型回复会回到原会话，群内可见。
+5. 需要向更多人开放时，在管理端按主体权限扩大服务范围，并向用户说明数据用途。聊天服务会收到问题、最近几轮文字和本次图片，图片服务会收到提示词及参考图。模型回复会回到原会话，群内可见。
 
 <a id="install"></a>
 ## 2. 在 Debian 13 安装
@@ -34,7 +34,7 @@ df -h /opt
 free -h
 ```
 
-服务器需要能解析域名、访问 GitHub、Node.js 官网、npm、腾讯接口与媒体服务，并允许出站 HTTPS 和 WSS。启用模型后还需能访问相应的官方 API。小内存机器可先观察 `free -h` 的 `available` 和服务内存，安装脚本不会修改 Swap。
+服务器需要能解析域名、访问 GitHub、Node.js 官网、npm、腾讯接口与媒体服务，并允许出站 HTTPS 和 WSS。启用模型后还需能访问配置的 API 服务。小内存机器可先观察 `free -h` 的 `available` 和服务内存，安装脚本不会修改 Swap。
 
 ```bash
 apt-get update
@@ -90,19 +90,27 @@ journalctl -u littlebronze -n 30 --no-pager
 <a id="models"></a>
 ## 4. 按需配置模型
 
-| 功能 | 获取凭据 | 配置字段 |
-| --- | --- | --- |
-| 聊天、读图 | 登录 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys)，创建 API Key，检查余额 | `DEEPSEEK_API_KEY` |
-| 生图、编辑 | 在 [OpenAI API 控制台](https://platform.openai.com/api-keys) 选择项目并创建密钥，核对 API 计费和图像模型权限，按控制台要求完成组织验证 | `OPENAI_API_KEY` |
-
-再次编辑 `/etc/littlebronze.env`，填入需要的密钥，并调整对应模型字段。下例为新部署建议值，使用前请确认账号可调用。配置任一服务后即可独立测试它。
+在 VPS 上执行 `nano /etc/littlebronze.env`。已有安装升级后请手动补充两个 `BASE_URL` 字段，并核对旧的模型 ID。下面以同一台 VPS 上监听 3000 端口的自建服务为例，两个地址可分别修改。填入服务签发的密钥，服务共用密钥时两处都填。模型 ID 按服务实际提供的名称填写。
 
 ```dotenv
+DEEPSEEK_BASE_URL=http://127.0.0.1:3000/v1
+DEEPSEEK_API_KEY=
 DEEPSEEK_MODEL=deepseek-flash
-OPENAI_IMAGE_MODEL=gpt-image-2.5-flare
+
+OPENAI_BASE_URL=http://127.0.0.1:3000/v1
+OPENAI_API_KEY=
+OPENAI_IMAGE_MODEL=gpt-image-2.6-flare
 ```
 
-DeepSeek 的 `deepseek-flash` 支持文字和图像输入。项目早期模板中的 `gpt-image-2` 已标记弃用，计划于 2027 年 2 月 10 日停用。选择其他模型时请确认同时支持 Images API 的生成和编辑、JPEG 输出及 Base64 返回。参见 [DeepSeek 读图](https://api-docs.deepseek.com/zh-cn/guides/vision/)、[OpenAI 图像指南](https://developers.openai.com/api/docs/guides/image-generation) 和 [模型停用计划](https://developers.openai.com/api/docs/deprecations)。
+基础地址要包含服务需要的版本前缀，例如 `https://api.example.com/proxy/v1`。程序会去掉末尾斜杠，自动追加下表中的路径。跨主机建议使用 HTTPS。密钥通过 `Authorization: Bearer` 发送，留空密钥会关闭对应功能。请求失败时只报告错误，禁止跟随重定向。
+
+| 功能 | 自动追加的路径 | 自建服务需要支持 |
+| --- | --- | --- |
+| 聊天、读图 | `/chat/completions` | Chat Completions，读图使用 `image_url` 数据 URL，返回 `choices[0].message.content` |
+| 生图 | `/images/generations` | JSON 请求，返回 `data[0].b64_json` |
+| 参考图编辑 | `/images/edits` | multipart 表单的 `image` 文件字段，返回 `data[0].b64_json` |
+
+**留空或省略基础地址会使用对应官方服务**。聊天默认地址为 `https://api.deepseek.com`，图片默认地址为 `https://api.openai.com/v1`。直连时分别使用 [DeepSeek 密钥](https://platform.deepseek.com/api_keys) 和 [OpenAI 密钥](https://platform.openai.com/api-keys)。保存后重启服务。
 
 ```bash
 systemctl restart littlebronze

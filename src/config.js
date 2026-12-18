@@ -1,6 +1,16 @@
 export class UserError extends Error {}
 
 export function loadConfig(env) {
+  function baseUrl(name, fallback) {
+    const value = env[name]?.trim() || fallback;
+    const url = URL.parse(value);
+    if (!url || !/^https?:\/\//i.test(value) || /[\s\\?#]/.test(value) ||
+        url.username || url.password) {
+      throw new UserError(name + ' 应为 HTTP(S) 基础地址，请移除凭据、查询参数和片段');
+    }
+    return url.href.replace(/\/+$/, '');
+  }
+
   function integer(name, fallback, min, max) {
     const value = Number(env[name]?.trim() || fallback);
     if (!Number.isInteger(value) || value < min || value > max) {
@@ -18,10 +28,12 @@ export function loadConfig(env) {
   return {
     appId,
     appSecret,
+    deepseekBaseUrl: baseUrl('DEEPSEEK_BASE_URL', 'https://api.deepseek.com'),
     deepseekKey: env.DEEPSEEK_API_KEY?.trim(),
     deepseekModel: env.DEEPSEEK_MODEL?.trim() || 'deepseek-flash',
+    openaiBaseUrl: baseUrl('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
     openaiKey: env.OPENAI_API_KEY?.trim(),
-    imageModel: env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-2',
+    imageModel: env.OPENAI_IMAGE_MODEL?.trim() || 'gpt-image-2.6-flare',
     queueLimit: integer('IMAGE_QUEUE_LIMIT', 4, 0, 20),
     rounds: integer('CONTEXT_ROUNDS', 4, 1, 10),
     imageBytes: integer('MAX_IMAGE_MB', 4, 1, 8) * 1024 * 1024,

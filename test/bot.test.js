@@ -24,7 +24,7 @@ function setup(t, settings = {}) {
   const bot = createQQ(config);
   const calls = { qq: [], models: [], downloads: [], logs: [] };
   const mock = {
-    model: url => url.includes('deepseek') ? chatResponse('回答') : imageResponse(),
+    model: url => url.endsWith('/chat/completions') ? chatResponse('回答') : imageResponse(),
     download: () => new Response(png),
     qq: () => Response.json({ id: randomUUID() }),
   };
@@ -39,9 +39,11 @@ function setup(t, settings = {}) {
       if (pathname.endsWith('/files')) return Response.json({ file_info: 'uploaded', ttl: 0 });
       return mock.qq(body);
     }
-    if (hostname === 'api.deepseek.com' || hostname === 'api.openai.com') {
+    if (init.method === 'POST') {
       const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
-      calls.models.push({ url, body, signal: init.signal });
+      const key = pathname.endsWith('/chat/completions') ? config.deepseekKey : config.openaiKey;
+      const authorized = init.headers.Authorization === 'Bearer ' + key;
+      calls.models.push({ url, body, signal: init.signal, authorized, redirect: init.redirect });
       return mock.model(url, body, init.signal);
     }
     calls.downloads.push({ url, init });
@@ -91,6 +93,7 @@ test('DeepSeek 按群、用户、私聊隔离，只带最近完整轮次与文�
   assert.equal(await send('/deepseek 看图', { ...group, attachments: [picture] }), '回答');
   const first = calls.models[0];
   assert.equal(first.url, 'https://api.deepseek.com/chat/completions');
+  assert.deepEqual(first.body.thinking, { type: 'disabled' });
   assert.equal(first.body.model, 'custom-chat');
   assert.deepEqual(first.body.messages[0].content, [
     { type: 'text', text: '看图' },
@@ -108,6 +111,57 @@ test('DeepSeek 按群、用户、私聊隔离，只带最近完整轮次与文�
     { role: 'assistant', content: '回答' },
     { role: 'user', content: '第三轮' },
   ]);
+});
+
+test('自建聊天和图片接口分别使用各自的前缀、密钥和模型', async t => {
+  const { send, calls } = setup(t, {
+    DEEPSEEK_BASE_URL: ' https://chat.example.org/proxy/v1/ ',
+    OPENAI_BASE_URL: 'http://127.0.0.1:3000/v1//',
+    DEEPSEEK_MODEL: 'local-deepseek',
+  });
+  assert.equal(await send('/deepseek 看图', { attachments: [picture] }), '回答');
+  await send('/gptimage 画图');
+  await send('/gptimage 修改', { attachments: [picture] });
+  assert.deepEqual(calls.models.map(call => call.url), [
+    'https://chat.example.org/proxy/v1/chat/completions',
+    'http://127.0.0.1:3000/v1/images/generations',
+    'http://127.0.0.1:3000/v1/images/edits',
+  ]);
+  assert.ok(calls.models.every(call => call.authorized && call.redirect === 'error'));
+  const [chat, generation, edit] = calls.models;
+  assert.equal(chat.body.model, 'local-deepseek');
+  assert.equal(chat.body.thinking, undefined);
+  assert.equal(chat.body.messages[0].content[1].type, 'image_url');
+  assert.equal(generation.body.model, 'gpt-image-2.6-flare');
+  assert.equal(edit.body.get('model'), generation.body.model);
+  assert.equal(calls.qq.filter(call => call.body.msg_type === 7).length, 2);
+});
+
+test('自建服务允许共用地址，失败后只请求配置的服务', async t => {
+  const base = 'https://gateway.example.org/v1';
+  const { send, calls, mock } = setup(t, {
+    DEEPSEEK_BASE_URL: base, OPENAI_BASE_URL: base, OPENAI_IMAGE_MODEL: 'image-alias',
+  });
+  mock.model = () => new Response(null, { status: 502 });
+  await send('/deepseek 问题');
+  await send('/gptimage 灯');
+  assert.deepEqual(calls.models.map(call => call.url), [
+    base + '/chat/completions', base + '/images/generations',
+  ]);
+  assert.equal(calls.models[1].body.model, 'image-alias');
+});
+
+test('基础地址校验报错只提示字段名，空值使用默认地址', () => {
+  const env = { QQBOT_APP_ID: '123', QQBOT_APP_SECRET: randomUUID() };
+  const config = loadConfig({ ...env, DEEPSEEK_BASE_URL: ' ', OPENAI_BASE_URL: '' });
+  assert.equal(config.deepseekBaseUrl, 'https://api.deepseek.com');
+  assert.equal(config.openaiBaseUrl, 'https://api.openai.com/v1');
+  for (const field of ['DEEPSEEK_BASE_URL', 'OPENAI_BASE_URL']) {
+    for (const value of ['file:///tmp', '/v1', 'https://u:p@example.org', 'https://example.org/?key=x', 'http://localhost/#x']) {
+      assert.throws(() => loadConfig({ ...env, [field]: value }),
+        error => error.message.includes(field) && !error.message.includes(value));
+    }
+  }
 });
 
 test('生图和编辑分流，SDK 直接上传字节，回到原群或私聊的原消息', async t => {
