@@ -2,6 +2,8 @@
 
 LittleBronze 是一个单进程 QQ 官方 API 机器人。通过腾讯 `@tencent-connect/qqbot-nodejs` SDK 连接 WebSocket 网关。面向 1 GB 内存、3 GB 磁盘的 Linux VPS，运行时只需 Node.js 和出站网络。上下文和队列保存在内存里，重启后清空。
 
+**第一次部署请看 [从注册 QQ 机器人到 Debian 上线](deploy/README.md)**。包含 QQ 群权限、AppID 和 AppSecret、安装、模型配置、验收、更新与回滚。已有机器人且熟悉 Linux 的用户可直接看 [Debian 安装步骤](deploy/README.md#install)。
+
 ## 本地测试与启动
 
 使用 Node.js 22.13+，建议 Node.js 24。先在项目根目录安装锁定版本的依赖并运行模拟测试。
@@ -13,7 +15,7 @@ npm test
 
 测试使用 Node 内置测试框架，运行 SDK 的事件解析、被动回复和媒体上传逻辑，所有 HTTP 由本地模拟接管。测试会生成一次性占位凭据，跳过 WebSocket 登录。首次安装依赖需要访问 npm。
 
-要接入真实机器人时，在 QQ 开放平台创建或选择官方机器人，将显示名称设为 **LittleBronze**，配置测试成员、测试群和群 @、单聊消息权限。程序只请求 `GROUP_AND_C2C`，只处理 `GROUP_AT_MESSAGE_CREATE` 和 `C2C_MESSAGE_CREATE`。群里的普通消息即使含有命令或手打的机器人名称也会被忽略。
+要接入真实机器人时，在 [QQ 开放平台](https://q.qq.com/) 创建或选择官方机器人，将显示名称设为 **LittleBronze**，配置内部体验号码、服务范围和群 @ 权限。程序只请求 `GROUP_AND_C2C`，只处理 `GROUP_AT_MESSAGE_CREATE` 和 `C2C_MESSAGE_CREATE`。群里的普通消息即使含有命令或手打的机器人名称也会被忽略。
 
 1. 在 Linux 上运行 `cp .env.example .env` 和 `chmod 600 .env`。Windows PowerShell 可运行 `Copy-Item .env.example .env`。也可由进程管理器直接注入环境变量。
 2. 填入 QQ 凭据。只验证基础命令时可留空两个模型密钥。模型密钥从各自的官方服务获取。
@@ -51,7 +53,7 @@ npm test
 | `DEEPSEEK_API_KEY` | 空 | 启用聊天和读图 |
 | `DEEPSEEK_MODEL` | `deepseek-flash` | 读图需要模型支持图片输入 |
 | `OPENAI_API_KEY` | 空 | 启用生图和编辑 |
-| `OPENAI_IMAGE_MODEL` | `gpt-image-2` | 选用支持生成、编辑、JPEG 输出和 Base64 返回的 GPT Image 模型 |
+| `OPENAI_IMAGE_MODEL` | `gpt-image-2` | 此默认模型计划于 2027 年 2 月 10 日停用。新部署请按[部署指南](deploy/README.md#models)选择账号可用的模型 |
 | `IMAGE_QUEUE_LIMIT` | 4 | 0–20 个等待席位，另有 1 个执行席位 |
 | `CONTEXT_ROUNDS` | 4 | 1–10 轮，每轮一问一答 |
 | `MAX_IMAGE_MB` | 4 | 单张输入和输出上限，1–8 MiB |

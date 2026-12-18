@@ -1,0 +1,21 @@
+[Unit]
+Description=LittleBronze QQ Bot
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/opt/littlebronze
+EnvironmentFile=/etc/littlebronze.env
+ExecStart=/opt/littlebronze/node /opt/littlebronze/src/index.js
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=20
+NoNewPrivileges=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
